@@ -2,7 +2,7 @@
 
 A modular, secure RESTful backend API for managing healthcare accounts, patient records, doctor profiles, and patient-doctor assignments, built with **Django**, **Django REST Framework (DRF)**, and **PostgreSQL**.
 
-> **Current Stage:** Phase 1 (Project Foundation) complete. Authentication, Patients, Doctors, and Mappings APIs are pending for subsequent phases.
+> **Current Stage:** Phase 2 (Authentication & JWT) complete. Patients, Doctors, and Mappings APIs are pending for subsequent phases.
 
 ---
 
@@ -11,9 +11,9 @@ A modular, secure RESTful backend API for managing healthcare accounts, patient 
 - **Language:** Python 3.15
 - **Web Framework:** Django 6.1.4
 - **API Framework:** Django REST Framework 3.18.3
+- **Authentication:** `djangorestframework-simplejwt` 5.5.1 (JWT)
 - **Database:** PostgreSQL (via `psycopg[binary]`)
 - **Environment Management:** `python-dotenv`
-- **Planned (Phase 2+):** `djangorestframework-simplejwt` for JWT authentication
 
 ---
 
@@ -28,12 +28,16 @@ whatbytes-backend/
 │   ├── urls.py
 │   ├── views.py
 │   └── wsgi.py
-├── accounts/               # Custom email-based User model, manager, and admin
+├── accounts/               # Custom email-based User model, registration, login, and JWT auth
 │   ├── migrations/
 │   ├── admin.py
 │   ├── apps.py
 │   ├── managers.py
-│   └── models.py
+│   ├── models.py
+│   ├── serializers.py
+│   ├── tests.py
+│   ├── urls.py
+│   └── views.py
 ├── patients/               # Patient domain app (models/APIs pending)
 │   ├── migrations/
 │   └── apps.py
@@ -208,11 +212,149 @@ Confirm that Django and DRF are running:
 
 ---
 
+## Authentication & JWT Architecture
+
+- **JWT Library:** `djangorestframework-simplejwt` (`JWTAuthentication`)
+- **Default API Policy:** All endpoints require authentication (`IsAuthenticated`) unless explicitly marked `AllowAny` (such as `/api/health/`, `/api/auth/register/`, `/api/auth/login/`, and `/api/auth/token/refresh/`).
+- **Token Lifetimes:**
+  - Access token: `30 minutes`
+  - Refresh token: `7 days`
+- **Header Format:** `Authorization: Bearer <access_token>`
+- **Security Practices:** Passwords are validated via Django's `AUTH_PASSWORD_VALIDATORS`, hashed using PBKDF2 (`UserManager.create_user`), emails are normalized to lowercase, privileged fields (`is_staff`, `is_superuser`, `is_active`) cannot be set on registration, and failed logins return a generic `401` error without revealing whether an email exists.
+
+---
+
+## Authentication API Endpoints
+
+### 1. Register User
+
+- **Endpoint:** `POST /api/auth/register/`
+- **Authentication:** None (`AllowAny`)
+- **Request Body:**
+
+```json
+{
+  "name": "Yuvan Chaudary",
+  "email": "yuvan@example.com",
+  "password": "StrongPassword123!"
+}
+```
+
+- **Success Response (`201 Created`):**
+
+```json
+{
+  "message": "User registered successfully.",
+  "user": {
+    "id": 1,
+    "name": "Yuvan Chaudary",
+    "email": "yuvan@example.com"
+  }
+}
+```
+
+### 2. Login (Obtain JWT Tokens)
+
+- **Endpoint:** `POST /api/auth/login/`
+- **Authentication:** None (`AllowAny`)
+- **Request Body:**
+
+```json
+{
+  "email": "yuvan@example.com",
+  "password": "StrongPassword123!"
+}
+```
+
+- **Success Response (`200 OK`):**
+
+```json
+{
+  "access": "<access_token>",
+  "refresh": "<refresh_token>"
+}
+```
+
+### 3. Refresh Access Token
+
+- **Endpoint:** `POST /api/auth/token/refresh/`
+- **Authentication:** None (`AllowAny`, requires valid refresh token)
+- **Request Body:**
+
+```json
+{
+  "refresh": "<refresh_token>"
+}
+```
+
+- **Success Response (`200 OK`):**
+
+```json
+{
+  "access": "<new_access_token>"
+}
+```
+
+### 4. Current Authenticated User (Protected)
+
+- **Endpoint:** `GET /api/auth/me/`
+- **Authentication:** Required (`Authorization: Bearer <access_token>`)
+- **Success Response (`200 OK`):**
+
+```json
+{
+  "id": 1,
+  "name": "Yuvan Chaudary",
+  "email": "yuvan@example.com"
+}
+```
+
+### Using the Bearer Token in Protected Requests
+
+1. Register (`POST /api/auth/register/`) or log in (`POST /api/auth/login/`) to obtain `access` and `refresh` tokens.
+2. Send the `access` token in the `Authorization` header on protected requests:
+
+```bash
+curl -H "Authorization: Bearer <access_token>" http://127.0.0.1:8000/api/auth/me/
+```
+
+3. When the access token expires, request a new one with `POST /api/auth/token/refresh/`.
+
+### Common Error Responses
+
+- **Validation Error (`400 Bad Request`):** Missing/blank fields, invalid email format, duplicate email, or weak password:
+
+```json
+{
+  "email": ["A user with this email already exists."]
+}
+```
+
+- **Invalid Login Credentials (`401 Unauthorized`):** Wrong password, unknown email, or inactive account:
+
+```json
+{
+  "detail": "Invalid email or password."
+}
+```
+
+- **Missing or Invalid Bearer Token (`401 Unauthorized`):**
+
+```json
+{
+  "detail": "Authentication credentials were not provided."
+}
+```
+
+---
+
 ## Verification Commands
 
 ```bash
 python manage.py check
-python manage.py test config
+python manage.py makemigrations --check --dry-run
+python manage.py test accounts
+python manage.py test
 ```
 
 ---
@@ -224,9 +366,9 @@ python manage.py test config
 | Project initialization (`config`) | Completed | Django 6.1.4 + DRF 3.18.3 |
 | Core apps (`accounts`, `patients`, `doctors`, `mappings`) | Completed | App scaffolds registered |
 | Custom `User` model (`accounts.User`) | Completed | Email login (`USERNAME_FIELD = "email"`), `name`, `UserManager`, initial migration |
-| PostgreSQL & `.env` configuration | Completed | Configured via `python-dotenv` and `psycopg[binary]` |
+| PostgreSQL & `.env` configuration | Completed | Configured via `python-dotenv`, `psycopg[binary]`, and Docker Compose |
 | Health-check endpoint (`GET /api/health/`) | Completed | Returns JSON health status |
-| Authentication APIs (`/api/auth/register/`, `/api/auth/login/`, JWT) | Pending | Scheduled for Phase 2 |
+| Authentication & JWT APIs (`/api/auth/register/`, `/api/auth/login/`, `/api/auth/token/refresh/`, `/api/auth/me/`) | Completed | SimpleJWT `Bearer` auth, validation, PostgreSQL integration tests |
 | Patient CRUD APIs (`/api/patients/`) | Pending | Scheduled for later phase |
 | Doctor CRUD APIs (`/api/doctors/`) | Pending | Scheduled for later phase |
 | Patient-Doctor Mapping APIs (`/api/mappings/`) | Pending | Scheduled for later phase |
