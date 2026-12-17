@@ -66,6 +66,9 @@ whatbytes-backend/
 │   ├── tests.py
 │   ├── urls.py
 │   └── views.py
+├── postman/                # Postman Collection v2.1 and local environment template
+│   ├── WhatBytes_Healthcare_API.postman_collection.json
+│   └── WhatBytes_Healthcare_API.postman_environment.json
 ├── .env.example            # Template for environment variables
 ├── .gitignore
 ├── docker-compose.yml      # Local PostgreSQL container with persistent volume
@@ -667,6 +670,84 @@ curl -X DELETE -H "Authorization: Bearer <access_token>" http://127.0.0.1:8000/a
   "detail": "No Patient matches the given query."
 }
 ```
+
+---
+
+## Postman API Testing
+
+A complete Postman Collection v2.1 and matching environment template are included in the `postman/` directory:
+
+- **Collection:** `postman/WhatBytes_Healthcare_API.postman_collection.json` (24 requests across 5 folders)
+- **Environment:** `postman/WhatBytes_Healthcare_API.postman_environment.json`
+
+### 1. Start PostgreSQL and Django
+
+Ensure `.env` is configured and start PostgreSQL and the Django server from the project root:
+
+**Windows (PowerShell or CMD):**
+
+```powershell
+docker compose up -d db
+.venv\Scripts\python.exe manage.py migrate
+.venv\Scripts\python.exe manage.py runserver
+```
+
+*(In PowerShell you can also run `.\.venv\Scripts\python.exe manage.py runserver`; in CMD `.venv\Scripts\python.exe manage.py runserver` works directly without activation.)*
+
+To verify the automated Django test suite against PostgreSQL:
+
+```powershell
+.venv\Scripts\python.exe manage.py test
+```
+
+### 2. Import the Collection and Environment into Postman
+
+1. Open **Postman** and click **Import**.
+2. Import **`postman/WhatBytes_Healthcare_API.postman_collection.json`**.
+3. Click **Import** again and import **`postman/WhatBytes_Healthcare_API.postman_environment.json`**.
+
+### 3. Select the Imported Environment
+
+1. In the top-right environment dropdown in Postman, select **`WhatBytes Healthcare Local Environment`**.
+2. Confirm `base_url` is set to `http://127.0.0.1:8000` (with empty initial `access_token`, `refresh_token`, `patient_id`, `doctor_id`, and `mapping_id` variables).
+
+### 4. Register and Log In
+
+1. Open folder **B. Authentication** and run **`Register User`** (`POST /api/auth/register/`). A pre-request script generates a fresh unique email automatically so repeated runs succeed with `201 Created`.
+2. Run **`Login User`** (`POST /api/auth/login/`).
+
+### 5. How JWT Tokens Are Automatically Managed
+
+- **`Login User`** extracts `access` and `refresh` from the `200 OK` JSON response and saves them to the environment variables `access_token` and `refresh_token`.
+- **`Refresh Access Token`** (`POST /api/auth/token/refresh/`) sends `{"refresh": "{{refresh_token}}"}` and automatically updates `access_token` with the newly issued token.
+- The collection uses **Bearer Token** authentication (`{{access_token}}`) at the collection level, so all protected endpoints (`GET /api/auth/me/`, Patients, Doctors, and Mappings) receive `Authorization: Bearer <access_token>` automatically, while public endpoints and `401` negative tests explicitly use `No Auth`.
+
+### 6. Test Patient CRUD
+
+Open folder **C. Patient Management**:
+1. Run **`List Patients - Unauthorized (Expect 401)`** to confirm unauthenticated requests are rejected.
+2. Run **`Create Patient`** (`POST /api/patients/`) — its post-response script saves the returned `id` into `{{patient_id}}`.
+3. Run **`List Patients`**, **`Get Patient Details`**, **`Full Update Patient (PUT)`**, **`Partial Update Patient (PATCH)`**, and **`Delete Patient`**.
+
+### 7. Test Doctor CRUD
+
+Open folder **D. Doctor Management**:
+1. Run **`Create Doctor`** (`POST /api/doctors/`) — its pre-request script generates a unique doctor email and its post-response script saves the returned `id` into `{{doctor_id}}`.
+2. Run **`List Doctors`**, **`Get Doctor Details`**, **`Full Update Doctor (PUT)`**, **`Partial Update Doctor (PATCH)`**, and **`Delete Doctor`**.
+
+### 8. Test Patient–Doctor Mappings
+
+Open folder **E. Patient-Doctor Mapping**:
+1. Run **`Assign Doctor to Patient`** (`POST /api/mappings/`) — saves the created mapping ID to `{{mapping_id}}`.
+2. Run **`Assign Duplicate Mapping (Expect 400)`** to verify duplicate assignments are rejected (`400 Bad Request`).
+3. Run **`List All Mappings`** (`GET /api/mappings/`) and **`Get Doctors Assigned to Patient`** (`GET /api/mappings/{{patient_id}}/`).
+4. Run **`Remove Mapping`** (`DELETE /api/mappings/{{mapping_id}}/`) to verify `204 No Content`.
+
+### 9. Run the Complete Collection
+
+1. Click the **`WhatBytes Healthcare Backend API`** collection in Postman and choose **Run** (Collection Runner).
+2. Ensure **`WhatBytes Healthcare Local Environment`** is selected in the top-right dropdown and click **Run WhatBytes Healthcare Backend API**.
+3. All 24 requests execute in order (`A` -> `E`) with automated assertions. If `Delete Patient` and `Delete Doctor` ran in folders `C` and `D`, the pre-request script on `Assign Doctor to Patient` automatically ensures a live patient and doctor exist before creating the mapping.
 
 ---
 
