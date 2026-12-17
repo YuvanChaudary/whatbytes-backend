@@ -45,6 +45,7 @@ whatbytes-backend/
 │   └── apps.py
 ├── .env.example            # Template for environment variables
 ├── .gitignore
+├── docker-compose.yml      # Local PostgreSQL container with persistent volume
 ├── LICENSE
 ├── manage.py
 ├── README.md
@@ -56,7 +57,7 @@ whatbytes-backend/
 ## Prerequisites
 
 - **Python** (3.12+ recommended; developed on Python 3.15.2)
-- **PostgreSQL** (14+ recommended)
+- **PostgreSQL** (14+ recommended) — either via **Docker / Docker Compose** or a local PostgreSQL installation
 - **Git**
 
 ---
@@ -94,25 +95,7 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### 4. Set up PostgreSQL locally
-
-1. Install PostgreSQL from [postgresql.org](https://www.postgresql.org/download/) (or run PostgreSQL via Docker) and ensure the PostgreSQL service is running on port `5432`.
-2. Open `psql` as the `postgres` superuser and create the database and user:
-
-```sql
-CREATE DATABASE whatbytes_healthcare;
-CREATE USER whatbytes_user WITH PASSWORD 'your_secure_password';
-ALTER ROLE whatbytes_user SET client_encoding TO 'utf8';
-ALTER ROLE whatbytes_user SET default_transaction_isolation TO 'read committed';
-ALTER ROLE whatbytes_user SET timezone TO 'UTC';
-GRANT ALL PRIVILEGES ON DATABASE whatbytes_healthcare TO whatbytes_user;
-\c whatbytes_healthcare
-GRANT ALL ON SCHEMA public TO whatbytes_user;
-```
-
-*(Alternatively, you can use the default `postgres` superuser in local development by specifying `DB_USER=postgres` and its password in `.env`.)*
-
-### 5. Configure environment variables
+### 4. Configure environment variables
 
 Copy `.env.example` to `.env` and fill in your local values:
 
@@ -144,6 +127,42 @@ DB_PORT=5432
 ```
 
 > **Security Note:** Never commit `.env` or real credentials to version control. `.env` is excluded via `.gitignore`.
+
+### 5. Start PostgreSQL locally
+
+#### Option A: Docker Compose (Recommended)
+
+Ensure **Docker Desktop** (or the Docker daemon) is running, then start PostgreSQL using the credentials from `.env`:
+
+```bash
+docker compose up -d --wait
+```
+
+This creates the `whatbytes_healthcare` database and `whatbytes_user` role automatically on first start, using a persistent named volume (`postgres_data`).
+
+Verify database readiness:
+
+```bash
+docker compose exec db pg_isready -U whatbytes_user -d whatbytes_healthcare
+```
+
+To stop the container without deleting database data, run `docker compose stop` (never use `docker compose down -v` unless you intentionally want to wipe the volume).
+
+#### Option B: Native PostgreSQL Installation
+
+1. Install PostgreSQL from [postgresql.org](https://www.postgresql.org/download/) and ensure the PostgreSQL service is running on port `5432`.
+2. Open `psql` as the `postgres` superuser and create the database and user matching `.env`:
+
+```sql
+CREATE DATABASE whatbytes_healthcare;
+CREATE USER whatbytes_user WITH PASSWORD 'your_secure_password';
+ALTER ROLE whatbytes_user SET client_encoding TO 'utf8';
+ALTER ROLE whatbytes_user SET default_transaction_isolation TO 'read committed';
+ALTER ROLE whatbytes_user SET timezone TO 'UTC';
+GRANT ALL PRIVILEGES ON DATABASE whatbytes_healthcare TO whatbytes_user;
+\c whatbytes_healthcare
+GRANT ALL ON SCHEMA public TO whatbytes_user;
+```
 
 ### 6. Run database migrations
 
