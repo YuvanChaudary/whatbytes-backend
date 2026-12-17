@@ -1,12 +1,22 @@
 """Serializers for user registration and authentication."""
 
-from django.contrib.auth import get_user_model
+from django.contrib.auth import authenticate, get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError
 from rest_framework import serializers
+from rest_framework.exceptions import AuthenticationFailed
 
 User = get_user_model()
+
+
+class UserSerializer(serializers.ModelSerializer):
+    """Safe read-only representation of a user account."""
+
+    class Meta:
+        model = User
+        fields = ("id", "name", "email")
+        read_only_fields = fields
 
 
 class RegisterSerializer(serializers.ModelSerializer):
@@ -59,3 +69,24 @@ class RegisterSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"email": ["A user with this email already exists."]}
             )
+
+
+class LoginSerializer(serializers.Serializer):
+    """Validate login credentials against the custom email-based User model."""
+
+    email = serializers.EmailField(max_length=255)
+    password = serializers.CharField(write_only=True, trim_whitespace=False)
+
+    def validate(self, attrs):
+        """Authenticate user without revealing whether the email exists."""
+        normalized_email = User.objects.normalize_email(attrs["email"]).strip().lower()
+        user = authenticate(
+            request=self.context.get("request"),
+            username=normalized_email,
+            password=attrs["password"],
+        )
+        if user is None:
+            raise AuthenticationFailed("Invalid email or password.")
+
+        attrs["user"] = user
+        return attrs
