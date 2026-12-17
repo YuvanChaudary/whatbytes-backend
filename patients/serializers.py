@@ -1,10 +1,11 @@
 """Serializers for Patient CRUD validation and representation."""
 
-import re
-
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
-from .models import Patient, phone_number_validator
+from config.validators import clean_and_validate_phone_number
+
+from .models import Patient
 
 
 class NormalizedChoiceField(serializers.ChoiceField):
@@ -57,11 +58,7 @@ class PatientSerializer(serializers.ModelSerializer):
 
     def validate_phone_number(self, value):
         """Validate phone number characters and require 7 to 15 digits."""
-        cleaned = value.strip()
-        phone_number_validator(cleaned)
-        digits = re.sub(r"\D", "", cleaned)
-        if not (7 <= len(digits) <= 15):
-            raise serializers.ValidationError(
-                "Phone number must contain between 7 and 15 digits."
-            )
-        return cleaned
+        try:
+            return clean_and_validate_phone_number(value)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.messages)
