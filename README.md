@@ -2,7 +2,7 @@
 
 A modular, secure RESTful backend API for managing healthcare accounts, patient records, doctor profiles, and patient-doctor assignments, built with **Django**, **Django REST Framework (DRF)**, and **PostgreSQL**.
 
-> **Current Stage:** Phase 2 (Authentication & JWT) complete. Patients, Doctors, and Mappings APIs are pending for subsequent phases.
+> **Current Stage:** Phase 3 (Patient Management CRUD) complete. Doctors and Patient-Doctor Mappings APIs are pending for subsequent phases.
 
 ---
 
@@ -38,9 +38,15 @@ whatbytes-backend/
 │   ├── tests.py
 │   ├── urls.py
 │   └── views.py
-├── patients/               # Patient domain app (models/APIs pending)
+├── patients/               # Patient model, serializers, CRUD views, and ownership tests
 │   ├── migrations/
-│   └── apps.py
+│   ├── admin.py
+│   ├── apps.py
+│   ├── models.py
+│   ├── serializers.py
+│   ├── tests.py
+│   ├── urls.py
+│   └── views.py
 ├── doctors/                # Doctor domain app (models/APIs pending)
 │   ├── migrations/
 │   └── apps.py
@@ -348,12 +354,109 @@ curl -H "Authorization: Bearer <access_token>" http://127.0.0.1:8000/api/auth/me
 
 ---
 
+## Patient Management Model & Ownership Design
+
+- **Model (`patients.Patient`):** Stored in the `patients` table (`BigAutoField` `id`, `user` ForeignKey to `accounts.User` with `on_delete=models.CASCADE`, `name`, `age`, `gender` (`male`/`female`/`other`), `address`, `phone_number`, `created_at`, `updated_at`).
+- **Authentication:** Every `/api/patients/` endpoint requires a valid JWT access token (`Authorization: Bearer <access_token>`).
+- **Ownership Enforcement:**
+  - `perform_create` automatically sets `user = request.user`; client-supplied `user` values are ignored (`read_only=True`).
+  - `get_queryset` filters `Patient.objects.filter(user=request.user)` so users can only list, view, update, or delete their own patient records. Accessing another user's patient ID returns `404 Not Found`.
+
+## Patient Management API Endpoints
+
+| Method | Endpoint | Description | Auth Required |
+| --- | --- | --- | --- |
+| `POST` | `/api/patients/` | Create a new patient owned by the logged-in user | Yes (Bearer JWT) |
+| `GET` | `/api/patients/` | List all patients belonging to the logged-in user | Yes (Bearer JWT) |
+| `GET` | `/api/patients/<id>/` | Retrieve details of a specific owned patient | Yes (Bearer JWT) |
+| `PUT` | `/api/patients/<id>/` | Fully update an owned patient record | Yes (Bearer JWT) |
+| `PATCH` | `/api/patients/<id>/` | Partially update an owned patient record | Yes (Bearer JWT) |
+| `DELETE` | `/api/patients/<id>/` | Delete an owned patient record | Yes (Bearer JWT) |
+
+### Create Patient (`POST /api/patients/`)
+
+- **Request Headers:** `Authorization: Bearer <access_token>`
+- **Request Body:**
+
+```json
+{
+  "name": "Aarav Sharma",
+  "age": 34,
+  "gender": "male",
+  "address": "12 MG Road, Bengaluru",
+  "phone_number": "+91 98765-43210"
+}
+```
+
+- **Success Response (`201 Created`):**
+
+```json
+{
+  "id": 1,
+  "user": 1,
+  "name": "Aarav Sharma",
+  "age": 34,
+  "gender": "male",
+  "address": "12 MG Road, Bengaluru",
+  "phone_number": "+91 98765-43210",
+  "created_at": "2026-12-17T01:58:55.912992Z",
+  "updated_at": "2026-12-17T01:58:55.913001Z"
+}
+```
+
+### Partial Update Patient (`PATCH /api/patients/<id>/`)
+
+- **Request Body:**
+
+```json
+{
+  "age": 35
+}
+```
+
+- **Success Response (`200 OK`):** Returns the updated patient JSON object.
+- **Delete (`DELETE /api/patients/<id>/`):** Returns `204 No Content`.
+
+### Patient Validation & Error Responses
+
+- **Age:** Integer between `1` and `150`.
+- **Gender:** Must be `male`, `female`, or `other` (case-insensitive input normalized to lowercase).
+- **Phone Number:** `7`–`20` characters containing digits, spaces, hyphens, parentheses, or an optional leading `+`, with `7`–`15` numeric digits.
+- **Missing / Invalid Fields (`400 Bad Request`):**
+
+```json
+{
+  "age": ["Ensure this value is greater than or equal to 1."],
+  "gender": ["\"unknown\" is not a valid choice."]
+}
+```
+
+- **Unauthenticated Request (`401 Unauthorized`):**
+
+```json
+{
+  "detail": "Authentication credentials were not provided."
+}
+```
+
+- **Record Not Found or Owned by Another User (`404 Not Found`):**
+
+```json
+{
+  "detail": "No Patient matches the given query."
+}
+```
+
+---
+
 ## Verification Commands
 
 ```bash
 python manage.py check
 python manage.py makemigrations --check --dry-run
+python manage.py migrate
 python manage.py test accounts
+python manage.py test patients
 python manage.py test
 ```
 
@@ -369,6 +472,6 @@ python manage.py test
 | PostgreSQL & `.env` configuration | Completed | Configured via `python-dotenv`, `psycopg[binary]`, and Docker Compose |
 | Health-check endpoint (`GET /api/health/`) | Completed | Returns JSON health status |
 | Authentication & JWT APIs (`/api/auth/register/`, `/api/auth/login/`, `/api/auth/token/refresh/`, `/api/auth/me/`) | Completed | SimpleJWT `Bearer` auth, validation, PostgreSQL integration tests |
-| Patient CRUD APIs (`/api/patients/`) | Pending | Scheduled for later phase |
+| Patient CRUD APIs (`/api/patients/`) | Completed | `Patient` model, validation, owner isolation, PostgreSQL tests |
 | Doctor CRUD APIs (`/api/doctors/`) | Pending | Scheduled for later phase |
 | Patient-Doctor Mapping APIs (`/api/mappings/`) | Pending | Scheduled for later phase |
