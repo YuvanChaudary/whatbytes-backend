@@ -1,13 +1,10 @@
 """Database models for patient management."""
 
 from django.conf import settings
-from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
-phone_number_validator = RegexValidator(
-    regex=r"^\+?[0-9\-\s()]{7,20}$",
-    message="Phone number must be 7-20 characters using digits, spaces, parentheses, hyphens, or an optional leading '+'.",
-)
+from config.validators import phone_number_validator
 
 
 class Patient(models.Model):
