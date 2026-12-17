@@ -2,7 +2,7 @@
 
 A modular, secure RESTful backend API for managing healthcare accounts, patient records, doctor profiles, and patient-doctor assignments, built with **Django**, **Django REST Framework (DRF)**, and **PostgreSQL**.
 
-> **Current Stage:** Phase 3 (Patient Management CRUD) complete. Doctors and Patient-Doctor Mappings APIs are pending for subsequent phases.
+> **Current Stage:** Phase 4 (Doctor Management CRUD) complete. Patient-Doctor Mappings APIs are pending for the next phase.
 
 ---
 
@@ -37,6 +37,7 @@ whatbytes-backend/
 │   ├── serializers.py
 │   ├── tests.py
 │   ├── urls.py
+│   ├── validators.py
 │   └── views.py
 ├── patients/               # Patient model, serializers, CRUD views, and ownership tests
 │   ├── migrations/
@@ -46,10 +47,17 @@ whatbytes-backend/
 │   ├── serializers.py
 │   ├── tests.py
 │   ├── urls.py
+│   ├── validators.py
 │   └── views.py
-├── doctors/                # Doctor domain app (models/APIs pending)
+├── doctors/                # Doctor model, serializers, CRUD views, and ownership tests
 │   ├── migrations/
-│   └── apps.py
+│   ├── admin.py
+│   ├── apps.py
+│   ├── models.py
+│   ├── serializers.py
+│   ├── tests.py
+│   ├── urls.py
+│   └── views.py
 ├── mappings/               # Patient-doctor mapping app (models/APIs pending)
 │   ├── migrations/
 │   └── apps.py
@@ -449,6 +457,103 @@ curl -H "Authorization: Bearer <access_token>" http://127.0.0.1:8000/api/auth/me
 
 ---
 
+## Doctor Management Model & Ownership Design
+
+- **Model (`doctors.Doctor`):** Stored in the `doctors` table (`BigAutoField` `id`, `user` ForeignKey to `accounts.User` with `on_delete=models.CASCADE`, `name`, `specialization`, `email`, `phone_number`, `created_at`, `updated_at`).
+- **Database Constraints & Indexes:**
+  - `unique_doctor_email_per_user`: Unique constraint on `(user, email)` so each owner cannot add duplicate doctor emails while remaining isolated from other users' records.
+  - `doctors_user_spec_idx`: Composite index on `(user, specialization)`.
+- **Authentication & Ownership Enforcement:**
+  - Every `/api/doctors/` endpoint requires JWT authentication (`Authorization: Bearer <access_token>`).
+  - `perform_create` automatically sets `user = request.user`; client-supplied `user` values are ignored (`read_only=True`).
+  - `get_queryset` filters `Doctor.objects.filter(user=request.user)` so users cannot view, update, or delete another user's doctor records (`404 Not Found` returned on cross-user access).
+
+## Doctor Management API Endpoints
+
+| Method | Endpoint | Description | Auth Required |
+| --- | --- | --- | --- |
+| `POST` | `/api/doctors/` | Create a new doctor owned by the logged-in user | Yes (Bearer JWT) |
+| `GET` | `/api/doctors/` | List all doctors belonging to the logged-in user | Yes (Bearer JWT) |
+| `GET` | `/api/doctors/<id>/` | Retrieve details of a specific owned doctor | Yes (Bearer JWT) |
+| `PUT` | `/api/doctors/<id>/` | Fully update an owned doctor record | Yes (Bearer JWT) |
+| `PATCH` | `/api/doctors/<id>/` | Partially update an owned doctor record | Yes (Bearer JWT) |
+| `DELETE` | `/api/doctors/<id>/` | Delete an owned doctor record | Yes (Bearer JWT) |
+
+### Create Doctor (`POST /api/doctors/`)
+
+- **Request Headers:** `Authorization: Bearer <access_token>`
+- **Request Body:**
+
+```json
+{
+  "name": "Dr. Meera Nair",
+  "specialization": "Cardiology",
+  "email": "dr.meera@hospital.com",
+  "phone_number": "+91 98765-43210"
+}
+```
+
+- **Success Response (`201 Created`):**
+
+```json
+{
+  "id": 1,
+  "user": 1,
+  "name": "Dr. Meera Nair",
+  "specialization": "Cardiology",
+  "email": "dr.meera@hospital.com",
+  "phone_number": "+91 98765-43210",
+  "created_at": "2026-12-17T02:05:42.927585Z",
+  "updated_at": "2026-12-17T02:05:42.927595Z"
+}
+```
+
+### Partial Update Doctor (`PATCH /api/doctors/<id>/`)
+
+- **Request Body:**
+
+```json
+{
+  "specialization": "Neurology"
+}
+```
+
+- **Success Response (`200 OK`):** Returns the updated doctor JSON object.
+- **Delete (`DELETE /api/doctors/<id>/`):** Returns `204 No Content`.
+
+### Doctor Validation & Error Responses
+
+- **Name:** Required, non-blank after trimming whitespace.
+- **Specialization:** `2`–`120` characters starting with a letter using alphabetic/punctuation text (`^[A-Za-z][A-Za-z\s\-&/,.]{1,119}$`).
+- **Email:** Valid email format, normalized to lowercase, unique per owner.
+- **Phone Number:** `7`–`20` characters containing digits, spaces, hyphens, parentheses, or an optional leading `+`, with `7`–`15` numeric digits.
+- **Validation Error (`400 Bad Request`):**
+
+```json
+{
+  "specialization": ["Specialization must be 2-120 characters starting with a letter and using valid text characters."],
+  "email": ["You already have a doctor with this email."]
+}
+```
+
+- **Unauthenticated Request (`401 Unauthorized`):**
+
+```json
+{
+  "detail": "Authentication credentials were not provided."
+}
+```
+
+- **Record Not Found or Owned by Another User (`404 Not Found`):**
+
+```json
+{
+  "detail": "No Doctor matches the given query."
+}
+```
+
+---
+
 ## Verification Commands
 
 ```bash
@@ -457,6 +562,7 @@ python manage.py makemigrations --check --dry-run
 python manage.py migrate
 python manage.py test accounts
 python manage.py test patients
+python manage.py test doctors
 python manage.py test
 ```
 
@@ -473,5 +579,5 @@ python manage.py test
 | Health-check endpoint (`GET /api/health/`) | Completed | Returns JSON health status |
 | Authentication & JWT APIs (`/api/auth/register/`, `/api/auth/login/`, `/api/auth/token/refresh/`, `/api/auth/me/`) | Completed | SimpleJWT `Bearer` auth, validation, PostgreSQL integration tests |
 | Patient CRUD APIs (`/api/patients/`) | Completed | `Patient` model, validation, owner isolation, PostgreSQL tests |
-| Doctor CRUD APIs (`/api/doctors/`) | Pending | Scheduled for later phase |
-| Patient-Doctor Mapping APIs (`/api/mappings/`) | Pending | Scheduled for later phase |
+| Doctor CRUD APIs (`/api/doctors/`) | Completed | `Doctor` model, per-owner email uniqueness, validation, owner isolation, PostgreSQL tests |
+| Patient-Doctor Mapping APIs (`/api/mappings/`) | Pending | Scheduled for Phase 5 |
