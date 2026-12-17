@@ -38,6 +38,10 @@ class LoginView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
 
+    def get_authenticate_header(self, request):
+        """Ensure AuthenticationFailed returns HTTP 401 instead of 403."""
+        return 'Bearer realm="api"'
+
     def post(self, request):
         """Validate email and password and return a JWT token pair."""
         serializer = LoginSerializer(data=request.data, context={"request": request})
