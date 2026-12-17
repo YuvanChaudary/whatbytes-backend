@@ -2,7 +2,7 @@
 
 A modular, secure RESTful backend API for managing healthcare accounts, patient records, doctor profiles, and patient-doctor assignments, built with **Django**, **Django REST Framework (DRF)**, and **PostgreSQL**.
 
-> **Current Stage:** Phase 4 (Doctor Management CRUD) complete. Patient-Doctor Mappings APIs are pending for the next phase.
+> **Current Stage:** Phase 5 (Patient–Doctor Mapping APIs) complete. All core backend modules (Accounts, Patients, Doctors, Mappings) are implemented and verified against PostgreSQL.
 
 ---
 
@@ -21,11 +21,12 @@ A modular, secure RESTful backend API for managing healthcare accounts, patient 
 
 ```text
 whatbytes-backend/
-├── config/                 # Django project settings, root URLs, ASGI/WSGI, health check
+├── config/                 # Django project settings, root URLs, ASGI/WSGI, validators, health check
 │   ├── asgi.py
 │   ├── settings.py
 │   ├── tests.py
 │   ├── urls.py
+│   ├── validators.py
 │   ├── views.py
 │   └── wsgi.py
 ├── accounts/               # Custom email-based User model, registration, login, and JWT auth
@@ -37,7 +38,6 @@ whatbytes-backend/
 │   ├── serializers.py
 │   ├── tests.py
 │   ├── urls.py
-│   ├── validators.py
 │   └── views.py
 ├── patients/               # Patient model, serializers, CRUD views, and ownership tests
 │   ├── migrations/
@@ -47,7 +47,6 @@ whatbytes-backend/
 │   ├── serializers.py
 │   ├── tests.py
 │   ├── urls.py
-│   ├── validators.py
 │   └── views.py
 ├── doctors/                # Doctor model, serializers, CRUD views, and ownership tests
 │   ├── migrations/
@@ -58,9 +57,15 @@ whatbytes-backend/
 │   ├── tests.py
 │   ├── urls.py
 │   └── views.py
-├── mappings/               # Patient-doctor mapping app (models/APIs pending)
+├── mappings/               # Patient-doctor mapping model, serializers, endpoints, and tests
 │   ├── migrations/
-│   └── apps.py
+│   ├── admin.py
+│   ├── apps.py
+│   ├── models.py
+│   ├── serializers.py
+│   ├── tests.py
+│   ├── urls.py
+│   └── views.py
 ├── .env.example            # Template for environment variables
 ├── .gitignore
 ├── docker-compose.yml      # Local PostgreSQL container with persistent volume
@@ -554,6 +559,117 @@ curl -H "Authorization: Bearer <access_token>" http://127.0.0.1:8000/api/auth/me
 
 ---
 
+## Patient–Doctor Mapping Model & Ownership Design
+
+- **Model (`mappings.PatientDoctorMapping`):** Stored in `patient_doctor_mappings` (`BigAutoField` `id`, `patient` ForeignKey to `patients.Patient` with `related_name="doctor_mappings"` and `on_delete=models.CASCADE`, `doctor` ForeignKey to `doctors.Doctor` with `related_name="patient_mappings"` and `on_delete=models.CASCADE`, `created_at`).
+- **Database Constraints & Indexes:**
+  - `unique_patient_doctor_mapping`: `UniqueConstraint` on `(patient, doctor)` preventing duplicate assignments at the database level.
+  - `mappings_patient_created_idx`: Index on `(patient, created_at)`.
+- **Security & Ownership Enforcement:**
+  - Every `/api/mappings/` endpoint requires JWT authentication (`Authorization: Bearer <access_token>`).
+  - On `POST /api/mappings/`, both `patient` and `doctor` querysets are scoped to `request.user` so cross-user assignments are rejected with `400 Bad Request` without leaking another user's IDs.
+  - All read and delete queries filter by `patient__user=request.user` and `doctor__user=request.user` using `select_related("patient", "doctor")`.
+  - Deleting a mapping removes only the `PatientDoctorMapping` record; the `Patient` and `Doctor` records remain untouched.
+
+## Patient–Doctor Mapping API Endpoints
+
+| Method | Endpoint | Description | Auth Required |
+| --- | --- | --- | --- |
+| `POST` | `/api/mappings/` | Assign an owned doctor to an owned patient | Yes (Bearer JWT) |
+| `GET` | `/api/mappings/` | List all mappings belonging to the authenticated user | Yes (Bearer JWT) |
+| `GET` | `/api/mappings/<patient_id>/` | List all doctor assignments for a specific owned patient | Yes (Bearer JWT) |
+| `DELETE` | `/api/mappings/<id>/` | Remove a specific mapping without deleting patient or doctor | Yes (Bearer JWT) |
+
+### 1. Assign Doctor to Patient (`POST /api/mappings/`)
+
+- **Request Headers:** `Authorization: Bearer <access_token>`
+- **Request Body:**
+
+```json
+{
+  "patient": 1,
+  "doctor": 2
+}
+```
+
+- **Success Response (`201 Created`):**
+
+```json
+{
+  "id": 1,
+  "patient": 1,
+  "doctor": 2,
+  "patient_details": {
+    "id": 1,
+    "name": "Aarav Sharma",
+    "age": 34,
+    "gender": "male",
+    "phone_number": "+91 98765-43210"
+  },
+  "doctor_details": {
+    "id": 2,
+    "name": "Dr. Meera Nair",
+    "specialization": "Cardiology",
+    "email": "dr.meera@hospital.com",
+    "phone_number": "+91 98765-43210"
+  },
+  "created_at": "2026-12-17T02:14:06.698461Z"
+}
+```
+
+### 2. List All Mappings (`GET /api/mappings/`) & By Patient (`GET /api/mappings/<patient_id>/`)
+
+```bash
+curl -H "Authorization: Bearer <access_token>" http://127.0.0.1:8000/api/mappings/
+curl -H "Authorization: Bearer <access_token>" http://127.0.0.1:8000/api/mappings/1/
+```
+
+- **Success Response (`200 OK`):** Returns a JSON list of mapping objects (`id`, `patient`, `doctor`, `patient_details`, `doctor_details`, `created_at`).
+
+### 3. Remove Mapping (`DELETE /api/mappings/<id>/`)
+
+```bash
+curl -X DELETE -H "Authorization: Bearer <access_token>" http://127.0.0.1:8000/api/mappings/1/
+```
+
+- **Success Response (`204 No Content`):** Deletes only the mapping record.
+
+### Mapping Validation, Duplicate & Error Responses
+
+- **Duplicate Assignment (`400 Bad Request`):** Enforced both in `MappingCreateSerializer` and by PostgreSQL `unique_patient_doctor_mapping`:
+
+```json
+{
+  "non_field_errors": ["This doctor is already assigned to the patient."]
+}
+```
+
+- **Missing, Invalid, or Cross-User Patient/Doctor ID (`400 Bad Request`):**
+
+```json
+{
+  "patient": ["Invalid pk \"3\" - object does not exist."]
+}
+```
+
+- **Unauthenticated Request (`401 Unauthorized`):**
+
+```json
+{
+  "detail": "Authentication credentials were not provided."
+}
+```
+
+- **Patient or Mapping Not Found / Owned by Another User (`404 Not Found`):**
+
+```json
+{
+  "detail": "No Patient matches the given query."
+}
+```
+
+---
+
 ## Verification Commands
 
 ```bash
@@ -563,6 +679,7 @@ python manage.py migrate
 python manage.py test accounts
 python manage.py test patients
 python manage.py test doctors
+python manage.py test mappings
 python manage.py test
 ```
 
@@ -580,4 +697,4 @@ python manage.py test
 | Authentication & JWT APIs (`/api/auth/register/`, `/api/auth/login/`, `/api/auth/token/refresh/`, `/api/auth/me/`) | Completed | SimpleJWT `Bearer` auth, validation, PostgreSQL integration tests |
 | Patient CRUD APIs (`/api/patients/`) | Completed | `Patient` model, validation, owner isolation, PostgreSQL tests |
 | Doctor CRUD APIs (`/api/doctors/`) | Completed | `Doctor` model, per-owner email uniqueness, validation, owner isolation, PostgreSQL tests |
-| Patient-Doctor Mapping APIs (`/api/mappings/`) | Pending | Scheduled for Phase 5 |
+| Patient-Doctor Mapping APIs (`/api/mappings/`) | Completed | `PatientDoctorMapping` model, unique `(patient, doctor)` constraint, ownership checks, PostgreSQL tests |
